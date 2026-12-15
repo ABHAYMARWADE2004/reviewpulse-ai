@@ -1,0 +1,9 @@
+venv
+models
+.env
+src/ca.pem
+src/cloud.py
+.streamlit
+__pycache__/
+*.pyc
+src/logs/
