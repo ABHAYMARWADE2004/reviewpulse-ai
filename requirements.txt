@@ -13,6 +13,7 @@ tokenizers==0.22.2
 
 # Database
 pymysql==1.2.0
+psycopg2-binary==2.9.13
 sqlalchemy==2.0.51
 python-dotenv==1.2.2
 
