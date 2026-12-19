@@ -1,37 +1,27 @@
 """
 app.py
--------
-Streamlit web application for the ReviewPulse AI sentiment analysis project.
+------
+ReviewPulse AI - Streamlit app.
+
+Type a review, get its sentiment, and every prediction is saved to PostgreSQL.
 
 Run:
     streamlit run app.py
 """
-from db import save_prediction
-import streamlit as st
-import sys
+import html
 import os
+import sys
+
 import pandas as pd
-import altair as alt
+import streamlit as st
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "src"))
 
-from predict_transformer import TransformerSentimentPredictor as SentimentPredictor
-from styles import inject_css, render_header, render_result_card, sentiment_color
+from db import get_predictions, save_prediction
 from download_models import download_models
+from predict_transformer import TransformerSentimentPredictor
+from styles import inject_css, render_header, render_result_card, sentiment_color
 
-
-@st.cache_resource
-def setup():
-   download_models()
-
-
-setup()
-
-
-
-# ----------------------------------------------------------------------
-# Page config + styling
-# ----------------------------------------------------------------------
 st.set_page_config(
     page_title="ReviewPulse AI",
     page_icon="💬",
@@ -40,25 +30,39 @@ st.set_page_config(
 )
 inject_css()
 
+SAMPLES = [
+    "Absolutely love this product, best purchase I've made all year!",
+    "Terrible quality, broke within a week, avoid this seller.",
+    "It's fine, does what it says but nothing more.",
+]
+
 if "history" not in st.session_state:
-    st.session_state["history"] = []  # list of {"text", "sentiment", "confidence"}
-if "sample_text" not in st.session_state:
-    st.session_state["sample_text"] = ""
+    st.session_state["history"] = []  # list of {"text", "sentiment"}
+if "review_text" not in st.session_state:
+    st.session_state["review_text"] = ""
+
+
+def set_sample(text: str) -> None:
+    st.session_state["review_text"] = text
 
 
 # ----------------------------------------------------------------------
-# Model loading
+# Model loading (the download only matters on a fresh deploy)
 # ----------------------------------------------------------------------
 @st.cache_resource
+def setup():
+    download_models()
+
+
+@st.cache_resource
 def load_predictor():
-    return SentimentPredictor()
+    return TransformerSentimentPredictor()
 
 
 try:
-    print("Loading model...")
+    setup()
     predictor = load_predictor()
     model_loaded = True
-    print("Model loaded successfully!")
 except Exception as e:
     print(f"Error loading model: {e}")
     model_loaded = False
@@ -68,123 +72,92 @@ except Exception as e:
 # Sidebar
 # ----------------------------------------------------------------------
 with st.sidebar:
-    st.markdown("### ℹ️ About this model")
+    st.markdown("### About")
     st.write(
-        "A DistilBERT transformer, fine-tuned on labeled customer reviews, "
-        "that predicts **Positive**, **Negative**, or **Neutral** sentiment."
-    )
-    st.markdown(
-        "The review is lightly cleaned (HTML and links removed), converted to "
-        "tokens by the model's own tokenizer, and scored. The result shows the "
-        "predicted label with a confidence score."
+        "A DistilBERT model fine-tuned on customer reviews. "
+        "It reads a review and predicts **Positive**, **Neutral** or **Negative**."
     )
 
     st.divider()
-    st.markdown("### 🧪 Try a sample review")
-    samples = [
-        "Absolutely love this product, best purchase I've made all year!",
-        "Terrible quality, broke within a week, avoid this seller.",
-        "It's fine, does what it says but nothing more.",
-    ]
-    for s in samples:
-        if st.button(s, key=f"sample_{s}"):
-            st.session_state["sample_text"] = s
-            st.rerun()
-
-    st.divider()
-    st.markdown("### 🕘 Recent predictions")
-    if st.session_state["history"]:
-        for item in reversed(st.session_state["history"][-5:]):
-            color = sentiment_color(item["sentiment"])
-            st.markdown(
-                f"""
-                <div class="history-row">
-                    <span class="history-text">{item['text']}</span>
-                    <span style="color:{color}; font-weight:600;">{item['sentiment']}</span>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        if st.button("Clear history", width='stretch'):
-            st.session_state["history"] = []
-            st.rerun()
-    else:
-        st.caption("Your last few predictions will show up here.")
+    st.markdown("### Try a sample")
+    for s in SAMPLES:
+        st.button(s, key=f"sample_{s}", on_click=set_sample, args=(s,), width="stretch")
 
 
 # ----------------------------------------------------------------------
-# Main content
+# Main page
 # ----------------------------------------------------------------------
 render_header()
 
 if not model_loaded:
     st.error(
-        "Model files not found. Please run `python src/train_transformer.py` first "
-        "to generate the trained model before launching this app."
+        "Model files not found. Run `python src/train_transformer.py` first "
+        "to train the model, then restart the app."
     )
     st.stop()
 
-st.markdown('<div class="input-card">', unsafe_allow_html=True)
-text_input = st.text_area(
-    "Enter a customer review",
-    height=140,
-    placeholder="e.g. The product quality is amazing and delivery was super fast!",
-    value=st.session_state["sample_text"],
-    label_visibility="collapsed",
-)
-
-col1, col2 = st.columns([1, 3])
-with col1:
-    predict_clicked = st.button("🔍  Predict Sentiment", type="primary", width='stretch')
-with col2:
-    st.caption(f"{len(text_input)} characters")
-st.markdown("</div>", unsafe_allow_html=True)
+with st.container(border=True):
+    text_input = st.text_area(
+        "Customer review",
+        key="review_text",
+        height=130,
+        placeholder="e.g. Delivery was quick and the quality is better than I expected.",
+        label_visibility="collapsed",
+    )
+    c1, c2 = st.columns([1, 3])
+    predict_clicked = c1.button("Predict", type="primary", width="stretch")
+    c2.caption(f"{len(text_input)} characters")
 
 if predict_clicked:
     if not text_input.strip():
-        st.warning("Please enter a review to analyze.")
+        st.warning("Please enter a review first.")
     else:
-        with st.spinner("Analyzing sentiment..."):
+        with st.spinner("Analyzing..."):
             result = predictor.predict(text_input)
 
-        sentiment = result["sentiment"]
-        confidence = result["confidence"]
-        probs = result["probabilities"]
-
         try:
-            save_prediction(text_input, sentiment, probs)
+            save_prediction(text_input, result["sentiment"], result["probabilities"])
         except Exception as e:
-            st.caption(f"Prediction not saved to the database ({type(e).__name__}).")
+            st.caption(f"Not saved to the database ({type(e).__name__}).")
 
         st.session_state["history"].append(
-            {"text": text_input.strip()[:60], "sentiment": sentiment, "confidence": confidence}
+            {"text": text_input.strip()[:60], "sentiment": result["sentiment"]}
         )
-        st.session_state["sample_text"] = ""
+        render_result_card(result["sentiment"], result["confidence"], result["probabilities"])
 
-        render_result_card(sentiment, confidence)
 
-        st.markdown("#### Prediction breakdown")
-        df = pd.DataFrame(
-            {
-                "Label": list(probs.keys()),
-                "Probability": list(probs.values()),
-            }
-        ).sort_values("Probability", ascending=True)
+# ----------------------------------------------------------------------
+# Saved predictions (read back from PostgreSQL)
+# ----------------------------------------------------------------------
+st.divider()
+with st.expander("Saved predictions (from the database)"):
+    try:
+        saved_df = get_predictions(200)
+        if saved_df.empty:
+            st.caption("Nothing saved yet.")
+        else:
+            st.dataframe(saved_df, width="stretch", hide_index=True)
+    except Exception as e:
+        st.caption(f"Could not load saved predictions ({type(e).__name__}).")
 
-        color_scale = alt.Scale(
-            domain=["Positive", "Negative", "Neutral"],
-            range=["#34d399", "#f87171", "#fbbf24"],
-        )
 
-        chart = (
-            alt.Chart(df)
-            .mark_bar(cornerRadiusTopRight=8, cornerRadiusBottomRight=8, height=26)
-            .encode(
-                x=alt.X("Probability:Q", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1])),
-                y=alt.Y("Label:N", sort="-x", title=None),
-                color=alt.Color("Label:N", scale=color_scale, legend=None),
-                tooltip=[alt.Tooltip("Label:N"), alt.Tooltip("Probability:Q", format=".1%")],
+# ----------------------------------------------------------------------
+# Sidebar: recent predictions (drawn last so it includes the prediction just made)
+# ----------------------------------------------------------------------
+with st.sidebar:
+    st.divider()
+    st.markdown("### Recent predictions")
+    if st.session_state["history"]:
+        for item in reversed(st.session_state["history"][-5:]):
+            st.markdown(
+                '<div class="rp-hist">'
+                f'<span class="rp-hist-text">{html.escape(item["text"])}</span>'
+                f'<b style="color:{sentiment_color(item["sentiment"])}">{item["sentiment"]}</b>'
+                "</div>",
+                unsafe_allow_html=True,
             )
-            .properties(height=120)
-        )
-        st.altair_chart(chart, width='stretch')
+        if st.button("Clear", width="stretch"):
+            st.session_state["history"] = []
+            st.rerun()
+    else:
+        st.caption("Your last few predictions will show up here.")
