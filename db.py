@@ -2,6 +2,7 @@
 import os
 import tempfile
 
+import pandas as pd
 import psycopg2
 import streamlit as st
 
@@ -84,3 +85,22 @@ def save_prediction(review, sentiment, probabilities):
     )
     cursor.close()
     # No need to commit because autocommit=True
+
+
+def get_predictions(limit=500):
+    """Return the latest saved predictions as a pandas DataFrame (newest first)."""
+    conn = get_connection()
+    with conn.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT id, review, sentiment,
+                   prob_positive, prob_neutral, prob_negative, created_at
+            FROM prediction
+            ORDER BY id DESC
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        rows = cursor.fetchall()
+        columns = [col[0] for col in cursor.description]
+    return pd.DataFrame(rows, columns=columns)
