@@ -3,7 +3,7 @@ import gdown
 
 # Paste the link of YOUR Google Drive folder here before deploying.
 # (Locally the models/ folder already exists, so nothing is downloaded.)
-FOLDER_URL = "PASTE_YOUR_GOOGLE_DRIVE_FOLDER_LINK_HERE"
+FOLDER_URL = "https://drive.google.com/drive/folders/1fpi20L-ozYxA0leOYm_W8RgKxeTSmgRY?usp=drive_link"
 
 def download_models():
     if os.path.exists("models") and len(os.listdir("models")) > 0:
